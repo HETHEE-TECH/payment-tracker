@@ -353,6 +353,15 @@ def calendar_stride(blocks_days, year: int, month: int) -> Optional[int]:
     return None
 
 
+def _cell_ref(row_index: int, col_index: int) -> str:
+    """Excel cell name (row_index and col_index start at 0): B16"""
+    letters, n = "", col_index + 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        letters = chr(65 + rest) + letters
+    return f"{letters}{row_index + 1}"
+
+
 def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
     """
     Reads a calendar-style sheet: a title like 'November 2026', weekday headers, a row of day
@@ -433,10 +442,13 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
                     if amount == 0:
                         continue
                     skipped += 1
-                    note_skip(q + 1, f"day {day}: a name but no amount")
+                    note_skip(q + 1, f"day {day}: the name in {_cell_ref(q, col)} has no amount (cell {_cell_ref(q, col + 1)} is empty)")
                 else:
                     skipped += 1
-                    note_skip(q + 1, f"day {day}: an amount that is not a number, or no name")
+                    if not name_text and amount_value:
+                        note_skip(q + 1, f"day {day}: the amount in {_cell_ref(q, col + 1)} has no name (cell {_cell_ref(q, col)} is empty)")
+                    else:
+                        note_skip(q + 1, f"day {day}: the amount in {_cell_ref(q, col + 1)} is not a number")
     return good, skipped
 
 
