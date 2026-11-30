@@ -728,6 +728,7 @@ async function doImport(replace) {
       : `Nothing new to add. ${plural(r.duplicates, "payment")} already in the list.`;
     if (r.imported && r.duplicates) msg.textContent += ` Skipped ${plural(r.duplicates, "duplicate")} (same name, amount and date).`;
     if (r.skipped) msg.textContent += ` Skipped ${plural(r.skipped, "line")} that could not be read.`;
+    showSkipped(r.skipped_rows, r.skipped);
     if (r.with_description) msg.textContent += ` ${plural(r.with_description, "description")} saved.`;
     msg.textContent += stored;
     document.getElementById("paste").value = "";
@@ -760,6 +761,7 @@ document.getElementById("file").addEventListener("change", async (e) => {
   if (!file) return;
   const msg = document.getElementById("imp-msg");
   msg.textContent = "Reading " + file.name + "...";
+  showSkipped([]);
   try {
     const form = new FormData();
     form.append("file", file);
@@ -771,6 +773,7 @@ document.getElementById("file").addEventListener("change", async (e) => {
     }
     document.getElementById("paste").value = data.text;
     pendingFile = file;
+    showSkipped(data.skipped_rows, data.skipped);
     msg.textContent = `Found ${data.count} ${data.count === 1 ? "payment" : "payments"}` +
       (data.skipped ? ` (${data.skipped} row${data.skipped === 1 ? "" : "s"} skipped)` : "") +
       ". Check them, fix anything wrong, then choose Add to list or Replace whole list.";
@@ -780,6 +783,29 @@ document.getElementById("file").addEventListener("change", async (e) => {
     input.value = ""; // lets you pick the same file again
   }
 });
+
+// Which rows were skipped and why: only the row number and the reason are shown, never what is in the row.
+function showSkipped(rows, total) {
+  const box = document.getElementById("imp-skipped");
+  box.replaceChildren();
+  if (!rows || !rows.length) { box.hidden = true; return; }
+  const title = document.createElement("strong");
+  title.textContent = `Skipped rows (${total || rows.length}):`;
+  const list = document.createElement("ul");
+  rows.forEach((r) => {
+    const li = document.createElement("li");
+    li.textContent = `${r.where ? r.where + ", " : ""}${r.where === "Line" ? "" : "row "}${r.row}: ${r.reason}`;
+    list.appendChild(li);
+  });
+  const more = (total || 0) - rows.length;
+  if (more > 0) {
+    const li = document.createElement("li");
+    li.textContent = `and ${more} more`;
+    list.appendChild(li);
+  }
+  box.append(title, list);
+  box.hidden = false;
+}
 
 document.getElementById("paste").addEventListener("input", (e) => {
   if (!e.target.value.trim()) pendingFile = null; // cleared by hand: nothing to store

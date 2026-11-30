@@ -19,6 +19,7 @@ from database import USING_POSTGRES, get_db, init_db
 from report import build_option_report_pdf, build_report_pdf, filter_items, scope_label
 from schemas import AmountUpdate, CategoryUpdate, DescriptionUpdate, ImportRequest, PaymentAdd, PaymentCreate, PaymentOut, StatusUpdate
 from utils import (
+    SKIP_LOG,
     check_basic_auth,
     decode_text,
     duplicate_key,
@@ -430,6 +431,8 @@ def delete_all_payments(db: sqlite3.Connection = Depends(get_db)):
 
 @app.post("/api/payments/import")
 def import_payments(payload: ImportRequest, db: sqlite3.Connection = Depends(get_db)):
+    log: list = []
+    SKIP_LOG.set(log)
     good, skipped = parse_import_text(payload.text)
     if not good:
         raise HTTPException(
@@ -463,6 +466,7 @@ def import_payments(payload: ImportRequest, db: sqlite3.Connection = Depends(get
     return {
         "imported": len(new_rows),
         "skipped": skipped,
+        "skipped_rows": log,
         "duplicates": duplicates,
         "with_description": with_description,
     }
@@ -479,6 +483,8 @@ async def parse_file(file: UploadFile = File(...)):
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File is too large (limit is 5 MB)")
     filename = (file.filename or "").lower()
+    log: list = []
+    SKIP_LOG.set(log)  # which rows are skipped and why: only row numbers and reasons are sent back
     try:
         if filename.endswith((".csv", ".tsv", ".txt")):
             good, skipped = parse_import_text(decode_text(data))
@@ -505,7 +511,7 @@ async def parse_file(file: UploadFile = File(...)):
                 "the PDF again with all columns on one page, or import the Excel file instead."
             )
         raise HTTPException(status_code=422, detail=detail)
-    return {"text": payments_to_text(good), "count": len(good), "skipped": skipped}
+    return {"text": payments_to_text(good), "count": len(good), "skipped": skipped, "skipped_rows": log}
 
 
 # ---------- stored import files ----------

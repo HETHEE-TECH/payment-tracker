@@ -361,3 +361,8 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.65); }
 .item.recv .sub { color: var(--recv-fg); } .item.excess .sub { color: var(--excess-fg); }
 .item.recv .pill { background: var(--recv-solid); color: var(--recv-pill-fg); }
 .item.excess .pill { background: var(--excess-solid); color: var(--excess-pill-fg); }
+
+/* skipped rows after an import: row number and reason only */
+.skiplist { margin: 6px 0 0; padding: 10px 12px; border: 1px solid #e3c66b; background: #fff8e0; border-radius: 8px; font-size: 0.88rem; line-height: 1.5; }
+.skiplist ul { margin: 4px 0 0; padding-left: 18px; }
+.skiplist[hidden] { display: none; }

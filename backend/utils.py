@@ -1,12 +1,27 @@
 import csv
 import io
 import re
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from typing import List, Optional, Tuple
 
 Payment = Tuple[str, float, str, str]  # (name, amount, YYYY-MM-DD, description - "" when there is none)
 DESCRIPTION_HEADERS = ("description", "comment", "comments", "remarks", "remark", "note", "notes")
 MAX_DESCRIPTION = 500
+
+
+# Which rows could not be read, and why (only the row number and the reason: never the data in the row).
+# A request sets SKIP_LOG to a list; the parsers add to it. SKIP_WHERE is the sheet name (or "Line" for text).
+SKIP_LOG: ContextVar = ContextVar("skip_log", default=None)
+SKIP_WHERE: ContextVar = ContextVar("skip_where", default="")
+MAX_SKIP_NOTES = 50
+
+
+def note_skip(row_number: int, reason: str) -> None:
+    log = SKIP_LOG.get()
+    note = {"where": SKIP_WHERE.get(), "row": row_number, "reason": reason}
+    if log is not None and len(log) < MAX_SKIP_NOTES and note not in log:  # a sheet can be read twice (notes): note it once
+        log.append(note)
 
 
 def clip_description(text) -> str:
@@ -109,7 +124,7 @@ def _cell_text(value) -> str:
     return str(value).strip()
 
 
-def rows_to_payments(rows) -> Tuple[List[Payment], int]:
+def rows_to_payments(rows, numbers=None) -> Tuple[List[Payment], int]:
     """
     rows: list of rows, each a list of cells.
     Finds the date cell, the amount cell and the name cell in each row, so the
@@ -124,6 +139,7 @@ def rows_to_payments(rows) -> Tuple[List[Payment], int]:
     first = next((r for r in all_rows if any(r)), None)
     has_header = first is not None and not any(parse_date(c) or AMOUNT_CELL_RE.match(c) for c in first if c)
     desc_col = None
+    header_at = None  # the position of a header line that is not the first line
     if has_header:
         desc_col = next((i for i, c in enumerate(first) if c.strip().lower() in DESCRIPTION_HEADERS), None)
     if desc_col is None:  # a title line above the header line ("DECEMBER PAYMENT LIST", then Name / Amount / Date / Description)
@@ -133,8 +149,12 @@ def rows_to_payments(rows) -> Tuple[List[Payment], int]:
             hit = next((i for i, c in enumerate(r) if c.strip().lower() in DESCRIPTION_HEADERS), None)
             if hit is not None:
                 has_header, desc_col = True, hit
+                header_at = next(n for n, row in enumerate(all_rows) if row is r)
                 break
-    for texts in all_rows:
+    for position, texts in enumerate(all_rows):
+        row_number = numbers[position] if numbers else position + 1
+        if position == header_at:
+            continue  # the header line (Name, Amount, Date, Description) under a title line
         description = ""
         if desc_col is not None and desc_col < len(texts):
             description = clip_description(texts[desc_col])
@@ -172,6 +192,14 @@ def rows_to_payments(rows) -> Tuple[List[Payment], int]:
             continue  # header row such as: name, amount, date
         else:
             skipped += 1
+            problems = []
+            if day is None:
+                problems.append("no date it can read (use 27-11-2026, 27.11.26 or 2026-11-27)")
+            if amount is None:
+                problems.append("no amount (or the amount is 0)")
+            if not name:
+                problems.append("no name")
+            note_skip(row_number, " and ".join(problems) or "could not be read")
     return good, skipped
 
 
@@ -211,8 +239,9 @@ def _split_line(line: str) -> list:
 
 def parse_import_text(text: str) -> Tuple[List[Payment], int]:
     """Lines of: name, amount, date (separated by commas, tabs, semicolons or pipes). A header line is ignored."""
-    rows = [_split_line(line) for line in text.splitlines() if line.strip()]
-    return rows_to_payments(rows)
+    SKIP_WHERE.set("Line")
+    lines = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
+    return rows_to_payments([_split_line(line) for _, line in lines], [n for n, _ in lines])
 
 
 # ---------- Excel ----------
@@ -384,6 +413,7 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
                 day_iso = date(year, month, day).isoformat()
             except ValueError:
                 skipped += 1  # for example 31 in a 30-day month
+                note_skip(r + 1, f"day {day} does not exist in this month")
                 continue
             for q in range(r + 1, end):
                 row = grid[q]
@@ -403,8 +433,10 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
                     if amount == 0:
                         continue
                     skipped += 1
+                    note_skip(q + 1, f"day {day}: a name but no amount")
                 else:
                     skipped += 1
+                    note_skip(q + 1, f"day {day}: an amount that is not a number, or no name")
     return good, skipped
 
 
@@ -422,6 +454,7 @@ def parse_xlsx(data: bytes) -> Tuple[List[Payment], int]:
     skipped = 0
     full = None  # read lazily: notes can only be read when the file is not opened read-only
     for index, (sheet_f, sheet_v) in enumerate(zip(with_formulas.worksheets, with_values.worksheets)):
+        SKIP_WHERE.set(f"Sheet {sheet_v.title}")
         grid = [list(row) for row in sheet_f.iter_rows(values_only=True)]
         calendar = calendar_payments(grid)
         if calendar is not None:  # a calendar sheet: read the notes too (a note is the description)
