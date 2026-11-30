@@ -786,7 +786,7 @@ def build_option_report_pdf(selected: List[dict], trend_items: List[dict], optio
             bh = c / top * h
             d.add(Rect(x0 + k * bw, y0, bw, bh, fillColor=tint, strokeColor=colors.white, strokeWidth=0.8))
             if c:
-                d.add(String(x0 + k * bw + bw / 2, y0 + bh + 1.5 * mm, f"{c} · {indian(sums[k])}", fontName=bold, fontSize=7, textAnchor="middle"))
+                d.add(String(x0 + k * bw + bw / 2, y0 + bh + 1.5 * mm, indian(sums[k]), fontName=bold, fontSize=7, textAnchor="middle"))
             d.add(String(x0 + k * bw, y0 - 4 * mm, compact(lo + k * step), fontName=regular, fontSize=7, textAnchor="middle"))
         d.add(String(x0 + w, y0 - 4 * mm, compact(hi), fontName=regular, fontSize=7, textAnchor="middle"))
         d.add(String(x0 - 2 * mm, y0 + h / 2, "count", fontName=regular, fontSize=7, textAnchor="end"))
@@ -1014,7 +1014,7 @@ def build_option_report_pdf(selected: List[dict], trend_items: List[dict], optio
     # the payments of this option
     story.append(Paragraph(f"Payments ({len(selected)})", h2))
     if selected:
-        head = ["Date", "Name", name, "Details"] if field else ["Date", "Name", "Amount", "Status", "Details"]
+        head = ["Date", "Name", Paragraph(escape(name), ParagraphStyle("hb", fontName=bold, fontSize=8.5, leading=10.5)), "Details"] if field else ["Date", "Name", "Amount", "Status", "Details"]
         rows, tints = [head], []
         for i in selected:
             notes = []
@@ -1031,7 +1031,7 @@ def build_option_report_pdf(selected: List[dict], trend_items: List[dict], optio
             else:
                 rows.append([day, para(i["name"]), para(money(i["amount"]), right), para(name), para(" · ".join(notes))])
             tints.append(ROW_TINTS.get(option) if not field else None)
-        story.append(table(rows, [24 * mm, 50 * mm, 36 * mm, 70 * mm] if field else [22 * mm, 40 * mm, 25 * mm, 30 * mm, 63 * mm], tints=tints))
+        story.append(table(rows, [22 * mm, 42 * mm, 50 * mm, 66 * mm] if field else [22 * mm, 40 * mm, 25 * mm, 30 * mm, 63 * mm], tints=tints))
     else:
         story.append(Paragraph("No payments for these filters.", text))
 
