@@ -178,8 +178,6 @@ def rows_to_payments(rows, numbers=None) -> Tuple[List[Payment], int]:
         for index, cell in enumerate(rest):
             if AMOUNT_CELL_RE.match(cell):
                 amount = parse_amount(cell)
-                if amount is None and re.sub(r"[^0-9.\-]", "", cell) not in ("", "-", ".", "-.") and float(re.sub(r"[^0-9.\-]", "", cell) or 0) == 0:
-                    amount = 0.0  # an amount of 0 is kept: every row of the file is added
                 if amount is not None:
                     amount_index = index
                     break
@@ -440,17 +438,17 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
                         text = notes[q][col]  # an older sheet: the note on the name cell
                     good.append((name_text, float(amount_value), day_iso, clip_description(text)))
                 elif name_text and (amount is None or amount == 0 or amount == ""):
-                    # a name with a 0 is a sheet that is only filled in with names: nothing to add
+                    # item with no amount: nothing to pay, skip quietly only when it is 0
                     if amount == 0:
                         continue
-                    # a name with an empty amount cell is still added, with 0, so no row of the sheet is lost
-                    good.append((name_text, 0.0, day_iso, clip_description(f"No amount in the sheet ({_cell_ref(q, col + 1)})")))
-                elif not name_text and amount_value and amount_value > 0:
-                    # an amount with no name is still added, as "No name"
-                    good.append(("No name", float(amount_value), day_iso, clip_description(f"No name in the sheet ({_cell_ref(q, col)})")))
+                    skipped += 1
+                    note_skip(q + 1, f"day {day}: the name in {_cell_ref(q, col)} has no amount (cell {_cell_ref(q, col + 1)} is empty)")
                 else:
                     skipped += 1
-                    note_skip(q + 1, f"day {day}: the amount in {_cell_ref(q, col + 1)} is not a number")
+                    if not name_text and amount_value:
+                        note_skip(q + 1, f"day {day}: the amount in {_cell_ref(q, col + 1)} has no name (cell {_cell_ref(q, col)} is empty)")
+                    else:
+                        note_skip(q + 1, f"day {day}: the amount in {_cell_ref(q, col + 1)} is not a number")
     return good, skipped
 
 
