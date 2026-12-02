@@ -99,6 +99,40 @@ def _clean_number(amount: float):
     return int(amount) if float(amount).is_integer() else amount
 
 
+# ---------- totals ----------
+
+# A payment with one of these colours (Cancelled, Awaiting income, Awaiting income received, We paid, Excess paid, Part paid pending)
+# is not part of a day's total in the stored file: the total is =SUM(range) minus those cells. Pending, Paid and Delayed count.
+OUT_OF_TOTAL = {STATUS_COLORS[k] for k in ("cancelled", "awaiting_income", "received", "we_paid", "excess", "part_pending")}
+_TOTAL_RE = re.compile(r"^=SUM\((\$?)([A-Z]+)(\$?)(\d+):(\$?)([A-Z]+)(\$?)(\d+)\)((?:-\$?[A-Z]+\$?\d+)*)$")
+
+
+def _refresh_totals(ws) -> bool:
+    """Rewrites every column total (=SUM(F4:F10)) so it leaves out the cells of the payments that are not part of the total."""
+    changed = False
+    for row in ws.iter_rows():
+        for cell in row:
+            value = cell.value
+            if not (isinstance(value, str) and value.startswith("=SUM(")):
+                continue
+            match = _TOTAL_RE.match(value)
+            if not match or match.group(2) != match.group(6):
+                continue  # not a single column range (for example the =SUM(B11,D11,...) of the week)
+            letter, first, last = match.group(2), int(match.group(4)), int(match.group(8))
+            out = []
+            for r in range(first, last + 1):
+                amount_cell = ws[f"{letter}{r}"]
+                fill = amount_cell.fill
+                rgb = fill.fgColor.rgb if fill is not None and fill.fill_type == "solid" else None
+                if rgb in OUT_OF_TOTAL and _as_amount(amount_cell.value) not in (None, 0):
+                    out.append(f"{letter}{r}")
+            new = f"=SUM({match.group(1)}{letter}{match.group(3)}{first}:{match.group(5)}{letter}{match.group(7)}{last})" + "".join(f"-{c}" for c in out)
+            if new != value:
+                cell.value = new
+                changed = True
+    return changed
+
+
 # ---------- colours ----------
 
 def _colour(ws, excel_row: int, excel_col: int, status: str) -> bool:
@@ -146,7 +180,7 @@ def _widen_to_three(ws, year: int, month: int) -> bool:
     widths = {}
     for dim in list(ws.column_dimensions.values()):
         if dim.width and dim.min and dim.max:
-            for c in range(dim.min, dim.max + 1):
+            for c in range(dim.min, min(dim.max, max_col + 1) + 1):  # a width given to every column to the right (to 16384) is not copied
                 widths[c] = dim.width
     merges = [(m.min_row, m.min_col, m.max_row, m.max_col) for m in ws.merged_cells.ranges]
     for m in list(ws.merged_cells.ranges):
@@ -504,6 +538,7 @@ def remove_payments(data: bytes, payments) -> Tuple[Optional[bytes], int]:
         if sheet is not None:
             _widen_to_three(sheet, year, month)
             changed = _remove_calendar(sheet, year, month, day, payment["name"], float(payment["amount"]))
+            _refresh_totals(sheet)
         else:
             flat_sheet = next((ws for ws in workbook.worksheets if _flat_rows(ws)), None)
             changed = bool(flat_sheet is not None and _remove_flat(flat_sheet, payment))
@@ -536,6 +571,7 @@ def apply_payment(data: bytes, payment: dict, add_if_missing: bool = True) -> Tu
             sheet, year, month, day, payment["name"], float(payment["amount"]), payment["status"], add_if_missing
         )
         changed |= _describe_calendar(sheet, year, month, day, payment)
+        changed |= _refresh_totals(sheet)
     if not changed:
         return None, "unchanged"
     buffer = io.BytesIO()
@@ -636,6 +672,7 @@ def remove_payment(data: bytes, payment: dict) -> Tuple[Optional[bytes], str]:
     else:
         widened = _widen_to_three(sheet, year, month)
         changed = _remove_calendar(sheet, year, month, day, payment["name"], float(payment["amount"])) or widened
+        changed = _refresh_totals(sheet) or changed
     if not changed:
         return None, "unchanged"
     buffer = io.BytesIO()
