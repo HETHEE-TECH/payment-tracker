@@ -13,6 +13,7 @@ SUM row and the SUM formulas are extended.
 """
 import io
 import re
+from collections import Counter
 from copy import copy
 from datetime import date, datetime
 from typing import List, Optional, Tuple
@@ -107,8 +108,31 @@ OUT_OF_TOTAL = {STATUS_COLORS[k] for k in ("cancelled", "awaiting_income", "rece
 _TOTAL_RE = re.compile(r"^=SUM\((\$?)([A-Z]+)(\$?)(\d+):(\$?)([A-Z]+)(\$?)(\d+)\)((?:-\$?[A-Z]+\$?\d+)*)$")
 
 
-def _refresh_totals(ws) -> bool:
-    """Rewrites every column total (=SUM(F4:F10)) so it leaves out the cells of the payments that are not part of the total."""
+def _pay_key(name, amount: float, iso: str):
+    return (" ".join(str(name or "").split()).lower(), round(float(amount), 2), iso)
+
+
+def _refresh_totals(ws, year: int = 0, month: int = 0, counted=None) -> bool:
+    """
+    Rewrites every column total (=SUM(F4:F10)) so it matches the dashboard Total amount.
+    counted: {"2026-12": Counter of (name, amount, date)} for the payments that count in the Total (Paid, Delayed, Pending
+    without a balance amount, nothing Cancelled). A cell of the sheet that is not one of them is subtracted: =SUM(F4:F10)-F5-F8.
+    Without counted, the status colour decides (Cancelled and the balance amounts are left out).
+    """
+    pool = None
+    if counted is not None:
+        pool = Counter(counted.get(f"{year:04d}-{month:02d}", {}))
+    owner = {}  # (amount column letter, row) -> the ISO date of that day
+    if pool is not None:
+        grid = [list(row) for row in ws.iter_rows(values_only=True)]
+        for block in _find_blocks(grid):
+            for day, col in block["days"].items():
+                try:
+                    iso = date(year, month, day).isoformat()
+                except ValueError:
+                    continue
+                for q in range(block["day_row"] + 1, block["end"]):
+                    owner[(get_column_letter(col + 2), q + 1)] = (get_column_letter(col + 1), iso)
     changed = False
     for row in ws.iter_rows():
         for cell in row:
@@ -122,10 +146,21 @@ def _refresh_totals(ws) -> bool:
             out = []
             for r in range(first, last + 1):
                 amount_cell = ws[f"{letter}{r}"]
-                fill = amount_cell.fill
-                rgb = fill.fgColor.rgb if fill is not None and fill.fill_type == "solid" else None
-                if rgb in OUT_OF_TOTAL and _as_amount(amount_cell.value) not in (None, 0):
-                    out.append(f"{letter}{r}")
+                amount = _as_amount(amount_cell.value)
+                if amount in (None, 0):
+                    continue
+                if pool is not None:
+                    name_letter, iso = owner.get((letter, r), (None, None))
+                    key = _pay_key(ws[f"{name_letter}{r}"].value, amount, iso) if name_letter else None
+                    if key is not None and pool[key] > 0:
+                        pool[key] -= 1
+                        continue
+                    out.append(f"{letter}{r}")  # not a payment that counts in the Total
+                else:
+                    fill = amount_cell.fill
+                    rgb = fill.fgColor.rgb if fill is not None and fill.fill_type == "solid" else None
+                    if rgb in OUT_OF_TOTAL:
+                        out.append(f"{letter}{r}")
             new = f"=SUM({match.group(1)}{letter}{match.group(3)}{first}:{match.group(5)}{letter}{match.group(7)}{last})" + "".join(f"-{c}" for c in out)
             if new != value:
                 cell.value = new
@@ -528,7 +563,7 @@ def _describe_flat(ws, payment: dict) -> bool:
     return True
 
 
-def remove_payments(data: bytes, payments) -> Tuple[Optional[bytes], int]:
+def remove_payments(data: bytes, payments, counted=None) -> Tuple[Optional[bytes], int]:
     """Takes many payments out of one stored .xlsx, opening the file only once. Returns (new_bytes or None, how many were removed)."""
     workbook = openpyxl.load_workbook(io.BytesIO(data))
     removed = 0
@@ -538,7 +573,7 @@ def remove_payments(data: bytes, payments) -> Tuple[Optional[bytes], int]:
         if sheet is not None:
             _widen_to_three(sheet, year, month)
             changed = _remove_calendar(sheet, year, month, day, payment["name"], float(payment["amount"]))
-            _refresh_totals(sheet)
+            _refresh_totals(sheet, year, month, counted)
         else:
             flat_sheet = next((ws for ws in workbook.worksheets if _flat_rows(ws)), None)
             changed = bool(flat_sheet is not None and _remove_flat(flat_sheet, payment))
@@ -550,7 +585,7 @@ def remove_payments(data: bytes, payments) -> Tuple[Optional[bytes], int]:
     return buffer.getvalue(), removed
 
 
-def apply_payment(data: bytes, payment: dict, add_if_missing: bool = True) -> Tuple[Optional[bytes], str]:
+def apply_payment(data: bytes, payment: dict, add_if_missing: bool = True, counted=None) -> Tuple[Optional[bytes], str]:
     """
     Updates one stored .xlsx for a payment {name, amount, date, status}.
     Returns (new_file_bytes, "updated"), (None, "unchanged") or (None, "no-month") when the
@@ -571,7 +606,7 @@ def apply_payment(data: bytes, payment: dict, add_if_missing: bool = True) -> Tu
             sheet, year, month, day, payment["name"], float(payment["amount"]), payment["status"], add_if_missing
         )
         changed |= _describe_calendar(sheet, year, month, day, payment)
-        changed |= _refresh_totals(sheet)
+        changed |= _refresh_totals(sheet, year, month, counted)
     if not changed:
         return None, "unchanged"
     buffer = io.BytesIO()
@@ -655,7 +690,7 @@ def _remove_flat(ws, payment: dict) -> bool:
     return False
 
 
-def remove_payment(data: bytes, payment: dict) -> Tuple[Optional[bytes], str]:
+def remove_payment(data: bytes, payment: dict, counted=None) -> Tuple[Optional[bytes], str]:
     """
     Takes one payment {name, amount, date} out of a stored .xlsx: the reverse of apply_payment.
     Returns (new_file_bytes, "updated"), (None, "unchanged") when it is not in the file, or
@@ -672,7 +707,7 @@ def remove_payment(data: bytes, payment: dict) -> Tuple[Optional[bytes], str]:
     else:
         widened = _widen_to_three(sheet, year, month)
         changed = _remove_calendar(sheet, year, month, day, payment["name"], float(payment["amount"])) or widened
-        changed = _refresh_totals(sheet) or changed
+        changed = _refresh_totals(sheet, year, month, counted) or changed
     if not changed:
         return None, "unchanged"
     buffer = io.BytesIO()

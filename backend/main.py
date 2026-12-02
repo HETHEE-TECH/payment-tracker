@@ -34,6 +34,8 @@ from utils import (
     payments_to_text,
     sniff_image,
 )
+from collections import Counter
+
 from xlsx_sync import apply_payment, remove_payment, remove_payments
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -115,6 +117,19 @@ def existing_by_key(db) -> dict:
 _SYNC_LOCK = threading.Lock()  # one writer at a time, so two people never overwrite each other's Excel edit
 
 
+def counted_by_month(db) -> dict:
+    """{"2026-12": Counter of (name, amount, date)} for the payments that count in the Total amount: the same rule as the dashboard."""
+    from report import counts_in_total
+
+    counted: dict = {}
+    for row in db.execute("SELECT * FROM payments").fetchall():
+        item = dict(row)
+        if counts_in_total(item):
+            key = (" ".join(str(item["name"]).split()).lower(), round(float(item["amount"]), 2), item["date"])
+            counted.setdefault(item["date"][:7], Counter())[key] += 1
+    return counted
+
+
 def sync_stored_excels(db, payment: dict, add_if_missing: bool = True) -> dict:
     payment = {**payment, "status": excel_status(payment)}  # the colour: the status, or the amount tag
     with _SYNC_LOCK:
@@ -126,6 +141,7 @@ def remove_from_stored_excels(db, payment: dict) -> dict:
     result = {"files_updated": [], "sync_error": None}
     with _SYNC_LOCK:
         try:
+            counted = counted_by_month(db)
             files = db.execute(
                 "SELECT id, filename, data FROM files WHERE content_type = ? ORDER BY id"
                 + (" FOR UPDATE" if USING_POSTGRES else ""),
@@ -133,7 +149,7 @@ def remove_from_stored_excels(db, payment: dict) -> dict:
             ).fetchall()
             for row in files:
                 try:
-                    new_data, state = remove_payment(bytes(row["data"]), payment)
+                    new_data, state = remove_payment(bytes(row["data"]), payment, counted)
                 except Exception as error:  # one unreadable file must not block the others
                     result["sync_error"] = f"{row['filename']}: {error}"
                     continue
@@ -157,6 +173,7 @@ def _sync_stored_excels(db, payment: dict, add_if_missing: bool = True) -> dict:
     result = {"files_updated": [], "sync_error": None}
     try:
         month_key = payment["date"][:7]
+        counted = counted_by_month(db)
         files = db.execute(
             "SELECT id, filename, data FROM files WHERE content_type = ? ORDER BY id"
             + (" FOR UPDATE" if USING_POSTGRES else ""),
@@ -165,7 +182,7 @@ def _sync_stored_excels(db, payment: dict, add_if_missing: bool = True) -> dict:
         has_month = False
         for row in files:
             try:
-                new_data, state = apply_payment(bytes(row["data"]), payment, add_if_missing)
+                new_data, state = apply_payment(bytes(row["data"]), payment, add_if_missing, counted)
             except Exception as error:  # one unreadable file must not block the others
                 result["sync_error"] = f"{row['filename']}: {error}"
                 has_month = True
@@ -614,6 +631,7 @@ def delete_file(file_id: int, db: sqlite3.Connection = Depends(get_db)):
     if gone:
         with _SYNC_LOCK:
             try:
+                counted = counted_by_month(db)
                 others = db.execute(
                     "SELECT id, filename, data FROM files WHERE content_type = ? ORDER BY id"
                     + (" FOR UPDATE" if USING_POSTGRES else ""),
@@ -621,7 +639,7 @@ def delete_file(file_id: int, db: sqlite3.Connection = Depends(get_db)):
                 ).fetchall()
                 for other in others:
                     try:
-                        new_data, _count = remove_payments(bytes(other["data"]), gone)
+                        new_data, _count = remove_payments(bytes(other["data"]), gone, counted)
                     except Exception as error:  # one unreadable file must not block the others
                         sync_error = f"{other['filename']}: {error}"
                         continue
