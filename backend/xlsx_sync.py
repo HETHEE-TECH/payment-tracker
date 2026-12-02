@@ -125,7 +125,8 @@ def _refresh_totals(ws, year: int = 0, month: int = 0, counted=None) -> bool:
     owner = {}  # (amount column letter, row) -> the ISO date of that day
     if pool is not None:
         grid = [list(row) for row in ws.iter_rows(values_only=True)]
-        for block in _find_blocks(grid):
+        stride = calendar_stride([b["days"] for b in _find_blocks(grid, None)], year, month)
+        for block in _find_blocks(grid, 2 if stride == 3 else None):  # a sheet with 2 columns a day has no description column
             for day, col in block["days"].items():
                 try:
                     iso = date(year, month, day).isoformat()
@@ -713,3 +714,17 @@ def remove_payment(data: bytes, payment: dict, counted=None) -> Tuple[Optional[b
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue(), "updated"
+
+def refresh_file_totals(data: bytes, counted) -> Optional[bytes]:
+    """The stored file as it is today, with every month sheet's totals matching the dashboard Total amount. None when nothing changes."""
+    workbook = openpyxl.load_workbook(io.BytesIO(data))
+    changed = False
+    for sheet in workbook.worksheets:
+        month = _sheet_month(sheet)
+        if month is not None:
+            changed |= _refresh_totals(sheet, month[0], month[1], counted)
+    if not changed:
+        return None
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()

@@ -36,7 +36,7 @@ from utils import (
 )
 from collections import Counter
 
-from xlsx_sync import apply_payment, remove_payment, remove_payments
+from xlsx_sync import apply_payment, refresh_file_totals, remove_payment, remove_payments
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
@@ -579,8 +579,14 @@ def download_file(file_id: int, db: sqlite3.Connection = Depends(get_db)):
     row = db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="File not found")
+    content = bytes(row["data"])
+    if row["content_type"] == FILE_TYPES[".xlsx"]:
+        try:  # the totals of the sheet always match the dashboard, even when no payment changed since the file was stored
+            content = refresh_file_totals(content, counted_by_month(db)) or content
+        except Exception:
+            pass  # the file as it was stored
     return Response(
-        content=bytes(row["data"]),
+        content=content,
         media_type=row["content_type"],
         headers=attachment_headers(row["filename"]),
     )
