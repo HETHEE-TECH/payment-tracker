@@ -240,13 +240,7 @@ def list_payments(month: Optional[str] = None, db: sqlite3.Connection = Depends(
 
 @app.post("/api/payments", response_model=PaymentOut, status_code=201)
 def create_payment(payload: PaymentAdd, db: sqlite3.Connection = Depends(get_db)):
-    new_key = duplicate_key(payload.name, payload.amount, payload.date.isoformat())
-    if new_key in existing_keys(db):
-        raise HTTPException(
-            status_code=409,
-            detail="This payment is already in the list (same name, amount and date).",
-        )
-    day = payload.date.isoformat()
+    day = payload.date.isoformat()  # a payment with the same name, amount and date is allowed: there is no duplicate rule
     new_date = next_day(day) if payload.delayed else None  # delayed means: the payment moves to the next day
     extras = [
         round(value, 2) if value else None
@@ -274,10 +268,6 @@ def edit_payment(payment_id: int, payload: PaymentCreate, db: sqlite3.Connection
     name, amount, day = payload.name.strip(), payload.amount, payload.date.isoformat()
     if not name:
         raise HTTPException(status_code=422, detail="Name is required.")
-    new_key = duplicate_key(name, amount, day)
-    for key, (other_id, _description) in existing_by_key(db).items():
-        if key == new_key and other_id != payment_id:
-            raise HTTPException(status_code=409, detail="Another payment has the same name, amount and date.")
     if (name, amount, day) == (old["name"], old["amount"], old["date"]):
         return old  # nothing changed
     new_date = next_day(day) if old["new_date"] else None  # a delayed payment moves along with its date
@@ -442,32 +432,17 @@ def import_payments(payload: ImportRequest, db: sqlite3.Connection = Depends(get
     if payload.replace:
         db.execute("DELETE FROM payment_images")
         db.execute("DELETE FROM payments")
-        known = {}
-    else:
-        known = existing_by_key(db)
-    new_rows, duplicates, described = [], 0, 0
-    for name, amount, day, description in good:
-        key = duplicate_key(name, amount, day)
-        if key in known:
-            duplicates += 1  # already in the list, or repeated inside this file
-            payment_id, old = known[key]
-            if description and payment_id is not None and not (old or "").strip():
-                # the payment is already there without a description: fill it in, never overwrite one
-                db.execute("UPDATE payments SET description = ? WHERE id = ?", (description, payment_id))
-                known[key] = (payment_id, description)
-                described += 1
-            continue
-        known[key] = (None, description or None)
-        new_rows.append((name, amount, day, description or None))
+    # No duplicate rule: every line that was read is added, even when the same name, amount and date is already in the list.
+    new_rows = [(name, amount, day, description or None) for name, amount, day, description in good]
     if new_rows:
         db.executemany("INSERT INTO payments (name, amount, date, description) VALUES (?, ?, ?, ?)", new_rows)
     db.commit()
-    with_description = described + sum(1 for row in new_rows if row[3])
+    with_description = sum(1 for row in new_rows if row[3])
     return {
         "imported": len(new_rows),
         "skipped": skipped,
         "skipped_rows": log,
-        "duplicates": duplicates,
+        "duplicates": 0,
         "with_description": with_description,
     }
 
