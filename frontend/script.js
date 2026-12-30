@@ -702,11 +702,11 @@ document.getElementById("list").addEventListener("click", (e) => {
 
 let pendingFile = null; // the CSV / Excel / PDF chosen in the import box, stored when you import
 
-async function doImport(replace) {
+async function doImport() {
   const msg = document.getElementById("imp-msg");
   const text = document.getElementById("paste").value;
   try {
-    const r = await api("/payments/import", { method: "POST", body: JSON.stringify({ text, replace }) });
+    const r = await api("/payments/import", { method: "POST", body: JSON.stringify({ text }) });
     let stored = "";
     if (pendingFile) {
       try {
@@ -750,8 +750,7 @@ document.getElementById("del-all").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("imp-add").addEventListener("click", () => doImport(false));
-document.getElementById("imp-replace").addEventListener("click", () => doImport(true));
+document.getElementById("imp-add").addEventListener("click", () => doImport());
 
 // CSV, TSV, TXT, Excel (.xlsx, .xlsm, .xls), .ods, Word (.docx) and PDF files are read by the backend. The rows it finds
 // are put in the box above, so you can check and fix them before importing.
@@ -776,7 +775,7 @@ document.getElementById("file").addEventListener("change", async (e) => {
     showSkipped(data.skipped_rows, data.skipped);
     msg.textContent = `Found ${data.count} ${data.count === 1 ? "payment" : "payments"}` +
       (data.skipped ? ` (${data.skipped} row${data.skipped === 1 ? "" : "s"} skipped)` : "") +
-      ". Check them, fix anything wrong, then choose Add to list or Replace whole list.";
+      ". Check them, fix anything wrong, then choose Add to list.";
   } catch (err) {
     msg.textContent = err.message;
   } finally {

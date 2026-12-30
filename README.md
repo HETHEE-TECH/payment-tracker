@@ -65,7 +65,7 @@ The database file `backend/payments.db` is created on first start.
 ## Importing files
 
 Choosing a file does not save anything. The backend reads it and puts the rows it found in the
-import box, so you can check and fix them. Then click **Add to list** or **Replace whole list**.
+import box, so you can check and fix them. Then click **Add to list**.
 
 - **CSV / TSV / TXT**: `name, amount, date` per line. Commas, tabs, semicolons and pipes all work as the separator,
   and UTF-8, UTF-16 (Excel's Unicode Text) and Windows-1252 files are read.
@@ -180,7 +180,7 @@ CORS is already enabled in the backend.
 | PUT | `/api/payments/{id}/description` | Save the required description (also written into the stored Excel files) |
 | DELETE | `/api/payments/{id}` | Remove a payment. Also removes it from the stored Excel files |
 | POST | `/api/parse-file` | Upload .csv / .tsv / .txt / .xlsx / .xlsm / .xls / .ods / .docx / .pdf (form field `file`), returns the rows found as text. Saves nothing |
-| POST | `/api/payments/import` | Import text `{text, replace}` |
+| POST | `/api/payments/import` | Import text `{text}` |
 | GET | `/api/months` | Months that have payments |
 | GET | `/api/summary?month=2026-11` | Totals per status |
 | POST | `/api/files` | Keep a copy of an imported file of any supported type (same file is stored once) |

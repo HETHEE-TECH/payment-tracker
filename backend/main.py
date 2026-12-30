@@ -456,12 +456,7 @@ def import_payments(payload: ImportRequest, db: sqlite3.Connection = Depends(get
             status_code=422,
             detail="No valid lines found. Each line needs: name, amount, date",
         )
-    if payload.replace:
-        db.execute("DELETE FROM payment_images")
-        db.execute("DELETE FROM payments")
-        known = {}
-    else:
-        known = existing_by_key(db)
+    known = existing_by_key(db)  # import only adds; it never replaces the list
     new_rows, duplicates, described = [], 0, 0
     for name, amount, day, description in good:
         key = duplicate_key(name, amount, day)
