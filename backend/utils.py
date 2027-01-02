@@ -336,6 +336,20 @@ def _is_formula(value) -> bool:
     return isinstance(value, str) and value.strip().startswith("=")
 
 
+_PLAIN_SUM = re.compile(r"^=\s*[\d\s.+\-*/()]+$")
+
+
+def _plain_formula_value(value) -> Optional[float]:
+    """A typed-in sum such as =11389+38339 (digits and + - * / only) is an amount, not a SUM row: return its value."""
+    if not isinstance(value, str) or not _PLAIN_SUM.match(value.strip()):
+        return None
+    try:
+        result = eval(value.strip()[1:], {"__builtins__": {}}, {})  # only digits and + - * / ( ) pass the pattern above
+    except Exception:
+        return None
+    return float(result) if isinstance(result, (int, float)) else None
+
+
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -398,8 +412,8 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
 
     def is_boundary(row) -> bool:
         cells = [v for v in row if v is not None and str(v).strip() != ""]
-        if any(_is_formula(v) for v in cells):
-            return True  # SUM / total row
+        if any(_is_formula(v) and _plain_formula_value(v) is None for v in cells):
+            return True  # SUM / total row (a plain sum like =100+50 is an amount, not a total row)
         if any(isinstance(v, str) and v.strip().lower().rstrip(".:") in WEEKDAYS for v in cells):
             return True  # weekday header row
         if any(isinstance(v, str) and re.match(r"^(grand\s+)?total\b", v.strip(), re.I) for v in cells):
@@ -429,6 +443,8 @@ def calendar_payments(rows, notes=None) -> Optional[Tuple[List[Payment], int]]:
                 name = row[col] if col < len(row) else None
                 amount = row[col + 1] if col + 1 < len(row) else None
                 name_text = _cell_text(name)
+                if _plain_formula_value(amount) is not None:
+                    amount = _plain_formula_value(amount)
                 amount_value = amount if _is_number(amount) else parse_amount(_cell_text(amount)) if amount is not None else None
                 if not name_text and (amount is None or amount == 0 or amount == ""):
                     continue  # empty pair, or a 0 with no item

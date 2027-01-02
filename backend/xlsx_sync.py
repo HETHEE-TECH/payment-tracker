@@ -24,7 +24,7 @@ from openpyxl.styles import Alignment, PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from utils import (
-    WEEKDAYS, _day_number, _is_formula, calendar_stride, duplicate_key, find_month_year, parse_amount, parse_date,
+    WEEKDAYS, _day_number, _is_formula, _plain_formula_value, calendar_stride, duplicate_key, find_month_year, parse_amount, parse_date,
 )
 
 STATUS_COLORS = {"paid": "FF92D050", "delayed": "FFFFFF00", "cancelled": "FFFF7C80", "awaiting_income": "FFB4A7D6", "received": "FFD5A6BD", "excess": "FFE0C3A0", "we_paid": "FF8ED1CE", "part_pending": "FFF9CB9C"}
@@ -39,8 +39,8 @@ def _filled(row) -> List[Tuple[int, object]]:
 
 def _is_boundary(row) -> bool:
     cells = [v for _, v in _filled(row)]
-    if any(_is_formula(v) for v in cells):
-        return True  # SUM row
+    if any(_is_formula(v) and _plain_formula_value(v) is None for v in cells):
+        return True  # SUM row (a plain sum like =100+50 is an amount)
     if any(isinstance(v, str) and v.strip().lower().rstrip(".:") in WEEKDAYS for v in cells):
         return True  # weekday header row
     return any(isinstance(v, str) and re.match(r"^(grand\s+)?total\b", v.strip(), re.I) for v in cells)
@@ -323,7 +323,7 @@ def _add_day_column(ws, grid, block, year: int, month: int, day: int) -> int:
     ws.cell(day_row, col + 1, day)
     _copy_style(ws.cell(day_row, ref_col + 1), ws.cell(day_row, col + 1))
     end = block["end"]
-    if end < len(grid) and any(_is_formula(v) for _, v in _filled(grid[end])):
+    if end < len(grid) and any(_is_formula(v) and _plain_formula_value(v) is None for _, v in _filled(grid[end])):
         letter = get_column_letter(col + 2)
         ws.cell(end + 1, col + 2, f"=SUM({letter}{day_row + 1}:{letter}{end})")
         _copy_style(ws.cell(end + 1, ref_col + 2), ws.cell(end + 1, col + 2))
